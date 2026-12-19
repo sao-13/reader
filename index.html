@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<!-- Books can contain anything, so nothing inside one may run scripts or contact the internet. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' blob:; img-src 'self' blob: data:; font-src 'self' blob: data:; connect-src 'self' blob: data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Reader</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="styles.css">
+<script src="vendor/jszip.min.js" defer></script>
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<main id="library"></main>
+<div id="reader" hidden></div>
+<div id="toasts" role="status" aria-live="polite"></div>
+<div id="drop" hidden><p>Drop to import</p></div>
+</body>
+</html>
