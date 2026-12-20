@@ -400,7 +400,7 @@ export async function readDetails(file) {
     try {
       const page = await pdf.getPage(1), v = page.getViewport({ scale: 480 / page.getViewport({ scale: 1 }).width }), canvas = document.createElement('canvas');
       canvas.width = v.width; canvas.height = v.height;
-      await page.render({ canvas, viewport: v }).promise;
+      await page.render({ canvas, viewport: v, intent: 'print' }).promise; // 'print' keeps going while the tab is in the background
       cover = await new Promise(ok => canvas.toBlob(ok, 'image/jpeg', .85));
     } catch (e) { console.warn('No cover', e); }
     pdf.loadingTask.destroy();

@@ -3,6 +3,7 @@ import { readDetails, openFlow, openPdf, shrink, BookError } from './formats.js'
 import { FlowView } from './flowview.js';
 import { PdfView } from './pdfview.js';
 import { Notes } from './notes.js';
+import { packLibrary, unpackLibrary } from './backup.js';
 
 // ---------- helpers ----------
 const $ = s => document.querySelector(s);
@@ -47,7 +48,7 @@ function ask(title, body, buttons, onclose) {
 }
 function download(name, data, type) {
   const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type })), a = h('a', { href: url, download: name });
-  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 let closeMenu = null, menuBtn = null;
 function popMenu(btn, kids, cls = '') { // btn: the button it belongs to, or a { x, y } point
@@ -128,14 +129,14 @@ async function showLibrary() {
   const [list, annos] = await Promise.all([db.books(), db.annos()]); books = list;
   prog.clear(); for (const b of books) prog.set(b.id, progress(b, annos));
   coverUrls.forEach(u => URL.revokeObjectURL(u)); coverUrls = [];
-  const root = $('#library'), input = h('input', { type: 'file', multiple: true, hidden: true, id: 'pick', accept: '.pdf,.epub,.mobi,.azw,.azw3,.prc,.fb2,.cbz,.zip,.txt,.md,.html,.htm,.xhtml,.json', onchange: e => { addFiles([...e.target.files]); e.target.value = ''; } });
+  const root = $('#library'), input = h('input', { type: 'file', multiple: true, hidden: true, id: 'pick', accept: '.pdf,.epub,.mobi,.azw,.azw3,.prc,.fb2,.cbz,.zip,.txt,.md,.html,.htm,.xhtml,.json,.reader', onchange: e => { addFiles([...e.target.files]); e.target.value = ''; } });
   const body = h('div');
   const tab = (id, label) => h('button', { 'aria-pressed': String(libTab === id), onclick: () => { libTab = id; query = ''; showLibrary(); } }, label);
   root.replaceChildren(input,
     h('header', { class: 'lib-head' }, h('h1', {}, 'Library'),
       books.length > 0 && h('div', { class: 'tabs' }, tab('books', 'Books'), tab('notes', 'Notes')),
       (libTab === 'notes' ? annos.length > 0 : many()) && h('label', { class: 'field' }, icon('search'), h('input', { type: 'search', placeholder: libTab === 'books' ? 'Search books' : 'Search notes', 'aria-label': libTab === 'books' ? 'Search books' : 'Search notes', value: query, oninput: e => { query = e.target.value; fill(); } })),
-      h('div', { class: 'acts' }, (books.length > 0 || annos.length > 0) && h('button', { class: 'btn', onclick: e => menu(e.currentTarget, [['All my notes, to read', () => exportAll(annos)], ['Backup of my notes, to import later', () => annos.length ? backup() : toast('You have no notes to back up yet.')]]) }, 'Export'),
+      h('div', { class: 'acts' }, (books.length > 0 || annos.length > 0) && h('button', { class: 'btn', onclick: e => menu(e.currentTarget, [['Everything: books, covers and notes', exportLibrary], ['All my notes, to read', () => exportAll(annos)], ['Backup of my notes, to import later', () => annos.length ? backup() : toast('You have no notes to back up yet.')]]) }, 'Export'),
         h('button', { class: 'btn main', onclick: () => input.click() }, 'Import'))),
     body);
   const fill = () => body.replaceChildren(...(libTab === 'notes' ? allNotes(annos) : shelf(annos, input)));
@@ -154,7 +155,7 @@ function shelf(annos, input) {
     h('select', { 'aria-label': 'Sort books', onchange: e => { opts.sort = e.target.value; saveOpts(); showLibrary(); } }, [['opened', 'Recent'], ['title', 'Title'], ['author', 'Author'], ['added', 'Date added']].map(([v, l]) => h('option', { value: v, selected: opts.sort === v }, l)))));
   out.push(show.length ? h('div', { class: 'grid' }, show.map(b => h('article', { class: 'bk' }, h('a', { href: '#read/' + b.id, 'aria-label': [b.title, b.author].filter(Boolean).join(', '), title: b.title }, cover(b)),
     h('div', { class: 'bk-meta' }, h('div', { class: 'bk-title' }, b.title, progressBar(b)), ib('more', `Options for ${b.title}`, e => menu(e.currentTarget, [
-      [isDone(b) ? 'Mark as still reading' : 'Mark as finished', async () => { b.finished = !isDone(b); await db.putBook(b); showLibrary(); }],
+      [isDone(b) ? 'Mark as still reading' : 'Mark as finished', async () => { b.finished = !isDone(b); b.edited = Date.now(); await db.putBook(b); showLibrary(); }],
       ['Change cover', () => changeCover(b)], ['Edit title and author', () => editBook(b)], ['Export book file', async () => download(b.file, await db.file(b.id))], ['Export notes', async () => { saveNotes(b, (await db.annos(b.id)).sort(inOrder)); }], ['Remove', () => removeBook(b), 'danger']]), 'small')))))
     : h('p', { class: 'none' }, q ? `No books match “${query.trim()}”.` : filter === 'done' ? 'Books you finish show up here.' : 'Books you’ve started show up here.'));
   return out;
@@ -169,7 +170,7 @@ function allNotes(annos) {
 }
 function editBook(b) {
   const t = h('input', { value: b.title }), a = h('input', { value: b.author });
-  ask('Edit details', h('div', {}, h('label', {}, 'Title', t), h('label', {}, 'Author', a)), [['Cancel', ''], ['Save', 'main', async () => { b.title = t.value.trim() || b.title; b.author = a.value.trim(); await db.putBook(b); showLibrary(); }]]);
+  ask('Edit details', h('div', {}, h('label', {}, 'Title', t), h('label', {}, 'Author', a)), [['Cancel', ''], ['Save', 'main', async () => { b.title = t.value.trim() || b.title; b.author = a.value.trim(); b.edited = Date.now(); await db.putBook(b); showLibrary(); }]]);
 }
 function changeCover(b) {
   const now = { art: b.art || null, cloth: b.cloth || null }, view = h('div', { class: 'cv-now' }), row = h('div', { class: 'cv-cloth' }), back = h('button', { class: 'word', onclick: () => set({ art: null, cloth: null }) }, 'Use the original'), oops = h('p', { role: 'alert', hidden: true }, 'That picture couldn’t be opened. Try a JPG or PNG.');
@@ -183,7 +184,7 @@ function changeCover(b) {
   } });
   set({});
   ask('Change cover', h('div', { class: 'cv' }, view, h('div', {}, pick, h('button', { class: 'btn', onclick: () => pick.click() }, 'Choose a picture'), row, back, oops)),
-    [['Cancel', ''], ['Save', 'main', async () => { Object.assign(b, now); await db.putBook(b); showLibrary(); }]]);
+    [['Cancel', ''], ['Save', 'main', async () => { Object.assign(b, now, { edited: Date.now() }); await db.putBook(b); showLibrary(); }]]);
 }
 function removeBook(b) {
   ask(`Remove “${b.title}”?`, h('p', {}, 'The book leaves this library. Your notes are kept, and come back if you add the same file again.'), [['Cancel', ''], ['Remove', 'danger', async () => { await db.removeBook(b.id); showLibrary(); }]]);
@@ -198,6 +199,7 @@ async function addFiles(files) {
     const t = toast(`Importing ${f.name}…`, null, null, 0);
     try {
       if (/\.json$/i.test(f.name)) { await restore(f); t.remove(); continue; }
+      const lib = await unpackLibrary(f); if (lib) { await restoreLibrary(lib, t); t.remove(); continue; }
       const meta = await readDetails(f), old = await db.book(meta.id);
       if (old) toast(`“${old.title}” is already in your library.`, bookActions(old), null, 15000);
       else { await db.addBook(meta, new Blob([f], { type: f.type })); added++; last = meta; }
@@ -220,10 +222,40 @@ async function backup() {
 async function restore(file) {
   let data; try { data = JSON.parse(await file.text()); } catch { /* handled below */ }
   if (data?.app !== 'reader' || !Array.isArray(data.annos)) throw new BookError('This isn’t a Reader backup.');
+  const n = await mergeAnnos(data.annos); toast(`Restored ${count(n, 'note')}`); if (!cur) showLibrary();
+}
+const count = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
+// Adds what is missing. Where both sides have the same note, the one written last stays.
+async function mergeAnnos(list) {
   const have = new Map((await db.annos()).map(a => [a.id, a.updated || 0]));
-  const good = data.annos.filter(a => a && typeof a.id === 'string' && typeof a.bookId === 'string' && a.anchor && COLORS[a.color] && /^(highlight|box|sticky|bookmark|note|page)$/.test(a.type) && !(have.get(a.id) >= (a.updated || 0)))
+  const good = list.filter(a => a && typeof a.id === 'string' && typeof a.bookId === 'string' && a.anchor && COLORS[a.color] && /^(highlight|box|sticky|bookmark|note|page)$/.test(a.type) && !(have.get(a.id) >= (a.updated || 0)))
     .map(a => ({ ...a, quote: String(a.quote || ''), note: String(a.note || ''), thumb: /^data:image\/jpeg;base64,/.test(a.thumb) ? a.thumb : null, under: null }));
-  await db.putAnnos(good); toast(`Restored ${good.length} ${good.length === 1 ? 'note' : 'notes'}`); if (!cur) showLibrary();
+  await db.putAnnos(good); return good.length;
+}
+async function exportLibrary() {
+  const file = await packLibrary(await db.books(), db.file, await db.annos());
+  download(`Reader library ${new Date().toISOString().slice(0, 10)}.reader`, file);
+  toast('Your library is in your downloads. To bring it in somewhere else, open Reader there and choose Import.', null, null, 10000);
+}
+async function restoreLibrary({ books: list, annos }, t) {
+  if (cur) { closeBook(); location.hash = ''; }
+  const notes = await mergeAnnos(annos), failed = []; let added = 0, full = false;
+  for (const [i, m] of list.entries()) {
+    t.firstChild.textContent = `Importing ${m.title || m.name}… ${i + 1} of ${list.length}`;
+    try {
+      const old = await db.book(m.id), b = old || await readDetails(new File([m.file], m.name, { type: m.file.type }));
+      if (b.id !== m.id) throw new BookError('damaged');
+      // The latest cover, title and finished mark win, and so does the place you last read.
+      if (m.edited >= (b.edited || 0)) Object.assign(b, { title: m.title || b.title, author: m.author, finished: m.finished, art: m.art && new Blob([await m.art.arrayBuffer()], { type: 'image/jpeg' }), cloth: CLOTH.includes(m.cloth) ? m.cloth : null, edited: m.edited });
+      if (m.opened > (b.opened || 0)) Object.assign(b, { opened: m.opened, pct: m.pct, loc: m.loc });
+      if (old) await db.putBook(b);
+      else { b.added = m.added || b.added; await db.addBook(b, new Blob([m.file], { type: m.file.type })); added++; }
+    } catch (e) { console.error(e); failed.push(m.title || m.name); if (e?.name === 'QuotaExceededError') { full = true; break; } }
+  }
+  libTab = 'books'; filter = 'all'; query = ''; await showLibrary();
+  const got = [added && count(added, 'book'), notes && count(notes, 'note')].filter(Boolean).join(' and ');
+  if (full) toast(`There isn’t enough space in this browser for every book. Imported ${got || 'nothing new'}.`, null, null, 15000);
+  else { toast(got ? `Imported ${got}.` : failed.length ? 'Nothing new was imported.' : 'Your library is up to date.', null, null, 8000); if (failed.length) toast(`Couldn’t import: ${failed.join(', ')}`, null, null, 15000); }
 }
 
 // ---------- reader ----------
