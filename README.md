@@ -39,4 +39,4 @@ Books and notes live in the browser you open Reader with, on this computer. A di
 
 ## For developers
 
-Plain HTML, CSS and JavaScript with no build step. `js/app.js` is the interface, `js/formats.js` reads book files, `js/flowview.js` lays out reflowing books, `js/pdfview.js` shows PDFs, `js/db.js` is storage. Third-party libraries and fonts are in `vendor/` and `fonts/`, with licences in `vendor/licenses` and `vendor/pdfjs`.
+Plain HTML, CSS and JavaScript with no build step. `js/start.js` makes sure the newest files are used, `js/app.js` is the interface, `js/formats.js` reads book files, `js/flowview.js` lays out reflowing books, `js/pdfview.js` shows PDFs, `js/db.js` is storage. Third-party libraries and fonts are in `vendor/` and `fonts/`, with licences in `vendor/licenses` and `vendor/pdfjs`.
