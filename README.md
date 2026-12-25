@@ -45,13 +45,17 @@ This is built but not switched on yet. The Sign up button appears once a Google 
 - Google lets a web page sync for an hour at a time. After that an orange dot appears on your initial; click it and choose **Sign in again to sync**. You can keep reading and writing meanwhile, and nothing is lost.
 - Signing out clears that account's books from the browser, but not from your Drive.
 
+## Tracker
+
+Reader can pass your progress to Tracker, a separate app on the same computer. It is off unless you connect it: open Reader at `#tracker`, for example https://sao-13.github.io/reader/#tracker, while Tracker is running. Titles, authors, progress and reading time go to `localhost:4190` on your own computer. Books and notes don't. Open the same address again to disconnect.
+
 ## Where things are kept
 
 Books and notes live in the browser you open Reader with, on this computer. A different browser has its own library, the online and own-computer versions have separate ones, and clearing that browser's site data erases it, so use Export now and then. To move your library from one to the other, export everything there and import the file here.
 
 ## For developers
 
-Plain HTML, CSS and JavaScript with no build step. `js/start.js` makes sure the newest files are used, `js/app.js` is the interface, `js/formats.js` reads book files, `js/flowview.js` lays out reflowing books, `js/pdfview.js` shows PDFs, `js/db.js` is storage, `js/sync.js` is sign-in and Google Drive, `js/tracker.js` is the reading calendar. Third-party libraries and fonts are in `vendor/` and `fonts/`, with licences in `vendor/licenses` and `vendor/pdfjs`.
+Plain HTML, CSS and JavaScript with no build step. `js/start.js` makes sure the newest files are used, `js/app.js` is the interface, `js/formats.js` reads book files, `js/flowview.js` lays out reflowing books, `js/pdfview.js` shows PDFs, `js/db.js` is storage, `js/sync.js` is sign-in and Google Drive, `js/tracker.js` is the reading calendar, `js/link.js` passes progress to Tracker. Third-party libraries and fonts are in `vendor/` and `fonts/`, with licences in `vendor/licenses` and `vendor/pdfjs`.
 
 ### Setting up Google sign-in
 

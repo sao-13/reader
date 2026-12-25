@@ -6,6 +6,7 @@ import { Notes } from './notes.js';
 import { packLibrary, unpackLibrary, applyState, safeAnno, CLOTH } from './backup.js';
 import { trackReading, keepTime, calendar } from './tracker.js';
 import { sync, connect, forget, signedIn, canSignIn, loadGoogle } from './sync.js';
+import { linked, link, unlink, share } from './link.js';
 
 // ---------- helpers ----------
 const $ = s => document.querySelector(s);
@@ -750,6 +751,17 @@ function asText(meta, annos) {
   return out.join('\n');
 }
 
+// ---------- Tracker ----------
+// Tracker opens Reader at #tracker to ask for this.
+async function trackerLink() {
+  if (linked()) return void ask('Connected to Tracker', h('p', {}, 'Your reading progress goes to the Tracker app on this computer.'), [['Disconnect', '', () => { unlink(); toast('Disconnected from Tracker.'); }], ['Keep connected', 'main']]);
+  if (!await choose('Connect to Tracker?', ['Your book titles, progress and reading time go to the Tracker app on this computer, and nowhere else. Your books and notes stay here.', 'If the browser asks to reach apps on this device, choose Allow.'], 'Not now', 'Connect')) return;
+  try { await link(); toast('Connected. Your progress now shows up in Tracker.', null, null, 9000); }
+  catch (e) { console.error(e); toast('Tracker couldn’t be reached. Check that it’s open and that this page may reach apps on this device, then try again.', null, null, 12000); }
+}
+setInterval(share, 15e3);
+document.addEventListener('visibilitychange', () => setTimeout(share, 700)); // after the last page is saved
+
 // ---------- start ----------
 let dragDepth = 0; const hasFiles = e => [...e.dataTransfer?.types || []].includes('Files');
 addEventListener('dragenter', e => { if (hasFiles(e)) { dragDepth++; $('#drop').hidden = false; } });
@@ -766,8 +778,9 @@ async function route() {
   closeMenu?.(); const m = location.hash.match(/^#read\/([0-9a-f]{64})(?:\/([\w-]+))?$/);
   if (m) return openBook(m[1], m[2]);
   if (location.hash === '#notes') libTab = 'notes'; else libTab = 'books';
-  const left = !!cur; closeBook(); $('#library').hidden = false; await showLibrary(); if (left) runSync();
+  const asked = location.hash === '#tracker'; if (asked) history.replaceState(null, '', location.pathname);
+  const left = !!cur; closeBook(); $('#library').hidden = false; await showLibrary(); if (left) runSync(); if (asked) trackerLink();
 }
 addEventListener('hashchange', route);
 trackReading(() => !!cur?.view);
-route().then(() => runSync(), e => { console.error(e); $('#library').replaceChildren(h('p', { class: 'none' }, 'The library couldn’t be opened. If this is a private window, open Reader in a normal one.')); });
+route().then(() => { runSync(); share(); }, e => { console.error(e); $('#library').replaceChildren(h('p', { class: 'none' }, 'The library couldn’t be opened. If this is a private window, open Reader in a normal one.')); });
