@@ -124,6 +124,29 @@ a:hover > .cover { transform: translateY(-4px); }
 .all-notes .card:hover { background: var(--fill); }
 .card .said { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
+/* ---------- reading calendar ---------- */
+.cal { --g1: #7cc48d; --g2: #45a563; --g3: #23803f; --g4: #0f5527; width: fit-content; max-width: 100%; margin-bottom: 40px; }
+@media (prefers-color-scheme: dark) { .cal { --g1: #1f5a33; --g2: #2f8a4c; --g3: #4cba6c; --g4: #8be5a3; } }
+.cal-scroll { overflow-x: auto; scrollbar-width: none; }
+.cal-grid { display: grid; grid-template: 20px repeat(7, 12px) / repeat(53, 12px); gap: 3px; width: max-content; padding: 2px; border-radius: 6px; outline-offset: -2px; }
+.cal-grid span { font-size: 12.5px; line-height: 1.2; color: var(--muted); white-space: nowrap; }
+.cal i { width: 12px; height: 12px; border-radius: 3px; background: var(--fill); forced-color-adjust: none; }
+.cal .l1 { background: var(--g1); } .cal .l2 { background: var(--g2); } .cal .l3 { background: var(--g3); } .cal .l4 { background: var(--g4); }
+.cal-grid i:hover, .cal-grid i.on { box-shadow: 0 0 0 1.5px var(--fg); }
+.cal-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; margin: 8px 2px 0; color: var(--muted); font-size: 13px; }
+.cal-key { margin-left: auto; display: flex; align-items: center; gap: 3px; }
+.cal-key i:first-of-type { margin-left: 4px; } .cal-key i:last-of-type { margin-right: 4px; }
+.cal-tip { position: fixed; z-index: 70; padding: 5px 10px; border-radius: 8px; background: #2c2c2e; color: #fff; font-size: 13px; white-space: nowrap; pointer-events: none; }
+
+/* ---------- account ---------- */
+.who { position: relative; width: 36px; height: 36px; border-radius: 50%; background: var(--fill2); font-weight: 600; flex: none; }
+.who:hover { background: color-mix(in srgb, var(--fg) 22%, transparent); }
+.who.off::after { content: ''; position: absolute; top: 0; right: 0; width: 10px; height: 10px; border-radius: 50%; background: #ff9f0a; box-shadow: 0 0 0 2px var(--bg); }
+.who.busy { animation: busy 1.4s ease-in-out infinite; }
+@keyframes busy { 50% { opacity: .5; } }
+.who-is { display: grid; margin: 0; padding: 8px 12px 10px; max-width: 280px; }
+.who-is span { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+
 /* ---------- reader ---------- */
 #reader { position: fixed; inset: 0; background: var(--bg); color: var(--fg); display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) auto; transition: background .25s, color .25s; }
 .top { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; align-items: center; gap: 12px; padding: 7px 14px; z-index: 5; }

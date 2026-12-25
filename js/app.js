@@ -1,9 +1,11 @@
-import { db } from './db.js';
+import { db, account, openLibrary, libraryOf } from './db.js';
 import { readDetails, openFlow, openPdf, shrink, BookError } from './formats.js';
 import { FlowView } from './flowview.js';
 import { PdfView } from './pdfview.js';
 import { Notes } from './notes.js';
-import { packLibrary, unpackLibrary } from './backup.js';
+import { packLibrary, unpackLibrary, applyState, safeAnno, CLOTH } from './backup.js';
+import { trackReading, keepTime, calendar } from './tracker.js';
+import { sync, connect, forget, signedIn, canSignIn, loadGoogle } from './sync.js';
 
 // ---------- helpers ----------
 const $ = s => document.querySelector(s);
@@ -111,7 +113,6 @@ function markPct(b, a) {
   return b.comic ? (s + 1) / b.lens.length : Math.min(1, (sum(b.lens.slice(0, s)) + off) / (sum(b.lens) || 1));
 }
 function progress(b, annos) { const m = annos.filter(a => a.bookId === b.id && a.type === 'bookmark').map(a => markPct(b, a)); return m.length ? Math.max(...m) : b.pct || 0; }
-const CLOTH = ['#7a2e2e', '#24485e', '#33573f', '#6a4a7c', '#8a5a1f', '#2f3a5f', '#7c3a58', '#3f5a5a'];
 function cover(b) {
   const pic = b.art || (!b.cloth && b.cover); // a picture or colour you chose wins over the book's own cover
   if (pic) { const u = URL.createObjectURL(pic); coverUrls.push(u); return h('span', { class: 'cover' + (b.art ? ' art' : '') }, h('img', { src: u, alt: '' })); }
@@ -126,7 +127,7 @@ const said = a => /^(bookmark|page)$/.test(a.type) || (a.type === 'note' && !a.q
 
 async function showLibrary() {
   document.title = 'Reader';
-  const [list, annos] = await Promise.all([db.books(), db.annos()]); books = list;
+  await keepTime(); const [list, annos] = await Promise.all([db.books(), db.annos()]), cal = libTab === 'books' && list.length ? await calendar(h) : null; books = list;
   prog.clear(); for (const b of books) prog.set(b.id, progress(b, annos));
   coverUrls.forEach(u => URL.revokeObjectURL(u)); coverUrls = [];
   const root = $('#library'), input = h('input', { type: 'file', multiple: true, hidden: true, id: 'pick', accept: '.pdf,.epub,.mobi,.azw,.azw3,.prc,.fb2,.cbz,.zip,.txt,.md,.html,.htm,.xhtml,.json,.reader', onchange: e => { addFiles([...e.target.files]); e.target.value = ''; } });
@@ -137,8 +138,8 @@ async function showLibrary() {
       books.length > 0 && h('div', { class: 'tabs' }, tab('books', 'Books'), tab('notes', 'Notes')),
       (libTab === 'notes' ? annos.length > 0 : many()) && h('label', { class: 'field' }, icon('search'), h('input', { type: 'search', placeholder: libTab === 'books' ? 'Search books' : 'Search notes', 'aria-label': libTab === 'books' ? 'Search books' : 'Search notes', value: query, oninput: e => { query = e.target.value; fill(); } })),
       h('div', { class: 'acts' }, (books.length > 0 || annos.length > 0) && h('button', { class: 'btn', onclick: e => menu(e.currentTarget, [['Everything: books, covers and notes', exportLibrary], ['All my notes, to read', () => exportAll(annos)], ['Backup of my notes, to import later', () => annos.length ? backup() : toast('You have no notes to back up yet.')]]) }, 'Export'),
-        h('button', { class: 'btn main', onclick: () => input.click() }, 'Import'))),
-    body);
+        h('button', { class: 'btn main', onclick: () => input.click() }, 'Import'), accountButton())),
+    ...(cal ? [cal] : []), body);
   const fill = () => body.replaceChildren(...(libTab === 'notes' ? allNotes(annos) : shelf(annos, input)));
   fill();
 }
@@ -228,26 +229,24 @@ const count = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
 // Adds what is missing. Where both sides have the same note, the one written last stays.
 async function mergeAnnos(list) {
   const have = new Map((await db.annos()).map(a => [a.id, a.updated || 0]));
-  const good = list.filter(a => a && typeof a.id === 'string' && typeof a.bookId === 'string' && a.anchor && COLORS[a.color] && /^(highlight|box|sticky|bookmark|note|page)$/.test(a.type) && !(have.get(a.id) >= (a.updated || 0)))
-    .map(a => ({ ...a, quote: String(a.quote || ''), note: String(a.note || ''), thumb: /^data:image\/jpeg;base64,/.test(a.thumb) ? a.thumb : null, under: null }));
+  const good = list.map(safeAnno).filter(a => a && !(have.get(a.id) >= a.updated));
   await db.putAnnos(good); return good.length;
 }
 async function exportLibrary() {
-  const file = await packLibrary(await db.books(), db.file, await db.annos());
+  const file = await packLibrary(await db.books(), db.file, await db.annos(), await db.days());
   download(`Reader library ${new Date().toISOString().slice(0, 10)}.reader`, file);
   toast('Your library is in your downloads. To bring it in somewhere else, open Reader there and choose Import.', null, null, 10000);
 }
-async function restoreLibrary({ books: list, annos }, t) {
+async function restoreLibrary({ books: list, annos, days }, t) {
   if (cur) { closeBook(); location.hash = ''; }
+  if (days) await db.mergeDays(days);
   const notes = await mergeAnnos(annos), failed = []; let added = 0, full = false;
   for (const [i, m] of list.entries()) {
     t.firstChild.textContent = `Importing ${m.title || m.name}… ${i + 1} of ${list.length}`;
     try {
       const old = await db.book(m.id), b = old || await readDetails(new File([m.file], m.name, { type: m.file.type }));
       if (b.id !== m.id) throw new BookError('damaged');
-      // The latest cover, title and finished mark win, and so does the place you last read.
-      if (m.edited >= (b.edited || 0)) Object.assign(b, { title: m.title || b.title, author: m.author, finished: m.finished, art: m.art && new Blob([await m.art.arrayBuffer()], { type: 'image/jpeg' }), cloth: CLOTH.includes(m.cloth) ? m.cloth : null, edited: m.edited });
-      if (m.opened > (b.opened || 0)) Object.assign(b, { opened: m.opened, pct: m.pct, loc: m.loc });
+      applyState(b, m, m.art && new Blob([await m.art.arrayBuffer()], { type: 'image/jpeg' }), m.edited >= (b.edited || 0));
       if (old) await db.putBook(b);
       else { b.added = m.added || b.added; await db.addBook(b, new Blob([m.file], { type: m.file.type })); added++; }
     } catch (e) { console.error(e); failed.push(m.title || m.name); if (e?.name === 'QuotaExceededError') { full = true; break; } }
@@ -257,6 +256,75 @@ async function restoreLibrary({ books: list, annos }, t) {
   if (full) toast(`There isn’t enough space in this browser for every book. Imported ${got || 'nothing new'}.`, null, null, 15000);
   else { toast(got ? `Imported ${got}.` : failed.length ? 'Nothing new was imported.' : 'Your library is up to date.', null, null, 8000); if (failed.length) toast(`Couldn’t import: ${failed.join(', ')}`, null, null, 15000); }
 }
+
+// ---------- account ----------
+let syncing = '', trouble = '', lastSync = 0, stale = false;
+const accountButton = () => account
+  ? h('button', { id: 'account', class: 'who' + (signedIn() ? '' : ' off'), 'aria-label': `Account: ${account.email || account.name}`, title: signedIn() ? account.email || account.name : 'Sign in again to sync', onclick: e => accountMenu(e.currentTarget) }, [...account.name][0].toUpperCase())
+  : canSignIn() && h('button', { class: 'btn', onclick: signUp }, 'Sign up'); // hidden until js/config.js has a client ID
+const ago = t => { const m = Math.floor((Date.now() - t) / 60e3); return !t ? 'Not synced yet' : m < 1 ? 'Synced just now' : m < 60 ? `Synced ${m} min ago` : m < 1440 ? `Synced ${count(Math.floor(m / 60), 'hour')} ago` : `Synced ${count(Math.floor(m / 1440), 'day')} ago`; };
+function accountMenu(btn) {
+  const item = (label, fn) => h('button', { role: 'menuitem', onclick: () => { closeMenu(); fn(); } }, label);
+  popMenu(btn, [h('p', { class: 'who-is' }, h('b', {}, account.name), account.email !== account.name && h('span', {}, account.email), h('span', { id: 'sync-note' }, syncNote())),
+    signedIn() ? item('Sync now', () => runSync(true)) : item('Sign in again to sync', signInAgain), item('Sign out', signOut)]);
+}
+const syncNote = () => syncing || trouble || (signedIn() ? ago(db.syncedAt()) : 'Sync is paused until you sign in again. Your changes are kept here.');
+const showSync = () => { const n = $('#sync-note'), b = $('#account'); if (n) n.textContent = syncNote(); b?.classList.toggle('off', !signedIn()); b?.classList.toggle('busy', !!syncing); };
+const choose = (title, text, no, yes) => new Promise(ok => ask(title, h('div', {}, [text].flat().map(t => h('p', {}, t))), [[no, '', () => ok(false)], [yes, 'main', () => ok(true)]], () => ok(false)));
+async function signUp() {
+  loadGoogle().catch(() => {}); // ready by the time the button is pressed, so the browser allows Google's window
+  if (!await choose('Sign up with Google', ['Your books, notes and reading record are kept with your Google account, so they’re there on any device you sign in on.', 'They go in a “Reader” folder in your own Google Drive. Reader can’t see your other files.'], 'Not now', 'Continue with Google')) return;
+  let t = null;
+  try {
+    const who = await connect(), to = openLibrary(libraryOf(who)), copied = `copied:${who.id}`, done = new Set(await db.get(copied) || []), fresh = (await db.books()).filter(b => !done.has(b.id));
+    if (fresh.length && await choose(`Add ${fresh.length === 1 ? 'the book' : `the ${fresh.length} books`} on this device?`, 'They’re copied to your account with their notes and covers. The ones here stay, and come back when you sign out.', 'Leave them out', 'Add to my account')) {
+      t = toast('Adding your books…', null, null, 0); navigator.storage?.persist?.();
+      for (const [i, b] of fresh.entries()) {
+        t.firstChild.textContent = `Adding ${b.title}… ${i + 1} of ${fresh.length}`;
+        const file = await db.file(b.id); if (file && !await to.book(b.id)) await to.addBook(b, new Blob([await file.arrayBuffer()], { type: file.type }));
+      }
+      const have = new Map((await to.annos()).map(a => [a.id, a.updated || 0]));
+      await to.putAnnos((await db.annos()).filter(a => !(have.get(a.id) >= (a.updated || 0)))); await to.mergeDays(await db.days());
+      await db.update(copied, () => [...done, ...fresh.map(b => b.id)]);
+    }
+    localStorage['reader.account'] = JSON.stringify(who); location.reload();
+  } catch (e) {
+    t?.remove(); forget(); if (e.code !== 'cancelled') console.error(e);
+    toast(e?.name === 'QuotaExceededError' ? 'There isn’t enough space in this browser to copy your books.' : e.message, null, null, 9000);
+  }
+}
+async function signInAgain() { try { await connect(account); await runSync(true); } catch (e) { toast(e.message, null, null, 9000); } showSync(); }
+async function signOut() {
+  await keepTime(); if (signedIn()) await runSync();
+  const safe = !db.unsynced();
+  ask('Sign out?', h('p', {}, safe ? 'Your books and notes stay in your account. They’re cleared from this browser until you sign in again.' : 'Some changes haven’t reached your account yet. If you sign out now, they’re lost.'), [['Cancel', ''], [safe ? 'Sign out' : 'Sign out and lose them', safe ? 'main' : 'danger', () => {
+    forget(); localStorage['reader.wipe'] = JSON.stringify([db.name]); localStorage.removeItem('reader.account'); location.hash = ''; location.reload();
+  }]]);
+}
+async function runSync(asked) {
+  if (!account || (!asked && (!signedIn() || !navigator.onLine))) return;
+  lastSync = Date.now(); syncing = 'Syncing…'; showSync();
+  try {
+    const problems = await sync({ isOpen: id => cur?.meta.id === id, progress: s => { syncing = s; showSync(); }, changed: synced }); trouble = problems?.[0] || '';
+    if (asked) toast(trouble || 'Everything is synced.');
+  } catch (e) { trouble = e.code === 'expired' ? '' : e.message; if (!e.code) console.error(e); if (asked) toast(e.message, null, null, 9000); }
+  syncing = ''; showSync();
+}
+// Something arrived from another device: show it, without disturbing what you are doing.
+async function synced(ids) {
+  if (!cur) { stale = !!closeMenu || !!document.querySelector('dialog[open]') || typing(); if (!stale) await showLibrary(); return; }
+  if (!ids.has(cur.meta.id) || !cur.view) return;
+  const mine = cur, stored = await db.annos(cur.meta.id); if (cur !== mine) return;
+  const old = new Map(mine.annos.map(a => [a.id, a])), writing = mine.ui.book?.contains(document.activeElement) || pop?.sticky || mine.notes?.active;
+  if (writing) return; // it is saved, and shows the next time the book is opened
+  mine.annos = stored.filter(a => a.type !== 'page').map(a => { const o = old.get(a.id); return o ? (a.updated || 0) > (o.updated || 0) ? Object.assign(o, a) : o : a; }).sort(inOrder);
+  const page = stored.find(a => a.type === 'page'); if (page && page.updated > mine.page.updated) { Object.assign(mine.page, page); if (mine.ui.write) mine.ui.write.value = page.note; }
+  mine.view.setAnnos(mine.annos); mine.notes.render(); renderNotebook(); moved();
+}
+setInterval(() => { if (stale) synced(new Set()); const t = Date.now() - lastSync; if (!document.hidden && t > (db.unsynced() ? 90e3 : 300e3)) runSync(); }, 15e3);
+document.addEventListener('visibilitychange', () => { if (document.hidden ? db.unsynced() : Date.now() - lastSync > 30e3) runSync(); });
+addEventListener('online', () => runSync());
+addEventListener('storage', e => { if (e.key === 'reader.account') { location.hash = ''; location.reload(); } }); // signed in or out in another tab
 
 // ---------- reader ----------
 let cur = null, opening = 0;
@@ -315,7 +383,7 @@ const savePlace = wait(() => { if (cur?.view) db.putBook(cur.meta); }, 500);
 function moved() {
   if (!cur?.view) return;
   const w = cur.view.where(), { ui, meta } = cur; cur.w = w;
-  meta.loc = w.loc; meta.pct = w.pct; savePlace();
+  meta.loc = w.loc; meta.pct = w.pct; meta.at = Date.now(); savePlace();
   ui.place.textContent = meta.kind === 'pdf' ? w.label.replace(/^Page /, '') : Math.round(w.pct * 100) + '%';
   if (document.activeElement !== ui.range) { ui.range.value = w.pct * 1000; ui.range.style.setProperty('--v', w.pct * 100 + '%'); }
   const marked = !!markHere(); 
@@ -692,13 +760,14 @@ const hasLink = e => !hasFiles(e) && [...e.dataTransfer?.types || []].includes('
 addEventListener('dragover', e => { if (hasLink(e)) e.preventDefault(); });
 addEventListener('drop', e => { if (!hasLink(e)) return; e.preventDefault(); if (!e.dataTransfer.getData('text/uri-list').startsWith(location.origin)) toast('That’s a link, not a file. Download it first, then drag the downloaded file here.', null, null, 9000); });
 addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth = 0; $('#drop').hidden = true; addFiles([...e.dataTransfer.files]); });
-const flush = () => { if (cur) { flushNote.now(); savePage.now(); savePlace.now(); } };
+const flush = () => { keepTime(); if (cur) { flushNote.now(); savePage.now(); savePlace.now(); } };
 addEventListener('pagehide', flush); document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
 async function route() {
   closeMenu?.(); const m = location.hash.match(/^#read\/([0-9a-f]{64})(?:\/([\w-]+))?$/);
   if (m) return openBook(m[1], m[2]);
   if (location.hash === '#notes') libTab = 'notes'; else libTab = 'books';
-  closeBook(); $('#library').hidden = false; await showLibrary();
+  const left = !!cur; closeBook(); $('#library').hidden = false; await showLibrary(); if (left) runSync();
 }
 addEventListener('hashchange', route);
-route().catch(e => { console.error(e); $('#library').replaceChildren(h('p', { class: 'none' }, 'The library couldn’t be opened. If this is a private window, open Reader in a normal one.')); });
+trackReading(() => !!cur?.view);
+route().then(() => runSync(), e => { console.error(e); $('#library').replaceChildren(h('p', { class: 'none' }, 'The library couldn’t be opened. If this is a private window, open Reader in a normal one.')); });
